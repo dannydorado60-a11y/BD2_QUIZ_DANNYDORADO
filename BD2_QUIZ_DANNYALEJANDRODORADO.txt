@@ -1,0 +1,183 @@
+
+DROP TABLE IF EXISTS Reservas;
+DROP TABLE IF EXISTS Clases;
+DROP TABLE IF EXISTS Clientes;
+DROP TABLE IF EXISTS Instructores;
+DROP TABLE IF EXISTS Sedes;
+
+CREATE TABLE Sedes (
+    id_sede INT PRIMARY KEY AUTO_INCREMENT,
+    nombre VARCHAR(100) NOT NULL,
+    direccion VARCHAR(150) NOT NULL
+);
+
+CREATE TABLE Instructores (
+    id_instructor INT PRIMARY KEY AUTO_INCREMENT,
+    nombre VARCHAR(100) NOT NULL,
+    especialidad VARCHAR(80),
+    correo VARCHAR(120) UNIQUE NOT NULL
+);
+
+CREATE TABLE Clientes (
+    id_cliente INT PRIMARY KEY AUTO_INCREMENT,
+    nombre VARCHAR(100) NOT NULL,
+    correo VARCHAR(120) UNIQUE NOT NULL,
+    membresia ENUM('BASICA','PREMIUM') NOT NULL DEFAULT 'BASICA'
+);
+
+CREATE TABLE Clases (
+    id_clase INT PRIMARY KEY AUTO_INCREMENT,
+    id_sede INT NOT NULL,
+    id_instructor INT NOT NULL,
+    nombre VARCHAR(100) NOT NULL,
+    cupo INT NOT NULL CHECK (cupo > 0),
+    fecha_hora DATETIME NOT NULL,
+    duracion_min INT NOT NULL CHECK (duracion_min > 0),
+    FOREIGN KEY (id_sede) REFERENCES Sedes(id_sede),
+    FOREIGN KEY (id_instructor) REFERENCES Instructores(id_instructor)
+);
+
+CREATE TABLE Reservas (
+    id_reserva INT PRIMARY KEY AUTO_INCREMENT,
+    id_cliente INT NOT NULL,
+    id_clase INT NOT NULL,
+    fecha_reserva DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    estado ENUM('RESERVADA','CANCELADA','ASISTIDA') NOT NULL DEFAULT 'RESERVADA',
+    FOREIGN KEY (id_cliente) REFERENCES Clientes(id_cliente),
+    FOREIGN KEY (id_clase) REFERENCES Clases(id_clase),
+    UNIQUE KEY uq_reserva_unica (id_cliente, id_clase)
+);
+
+INSERT INTO Sedes (nombre, direccion) VALUES
+('Centro', 'Calle 10 #5-20'),
+('Norte', 'Av. 3N #45-12'),
+('Sur', 'Cra. 80 #30-55'),
+('Occidente', 'Transv. 5 #72-10'),
+('Oriente', 'Calle 50 #12-34');
+
+INSERT INTO Instructores (nombre, especialidad, correo) VALUES
+('Laura Díaz', 'Spinning', 'laura.diaz@gym.com'),
+('Carlos Rojas', 'CrossFit', 'carlos.rojas@gym.com'),
+('Andrea Méndez', 'Yoga', 'andrea.mendez@gym.com'),
+('Diego Pardo', 'HIIT', 'diego.pardo@gym.com'),
+('Sofía Martínez', 'Pilates', 'sofia.martinez@gym.com');
+
+INSERT INTO Clientes (nombre, correo, membresia) VALUES
+('Juan Pérez', 'juan.perez@correo.com', 'BASICA'),
+('María López', 'maria.lopez@correo.com', 'PREMIUM'),
+('Pedro Gómez', 'pedro.gomez@correo.com', 'BASICA'),
+('Ana Torres', 'ana.torres@correo.com', 'PREMIUM'),
+('Luis Fernández', 'luis.fernandez@correo.com', 'BASICA');
+
+INSERT INTO Clases (id_sede, id_instructor, nombre, cupo, fecha_hora, duracion_min) VALUES
+(1, 1, 'Spinning AM', 10, '2025-10-10 07:00:00', 60),
+(2, 2, 'CrossFit Power', 12, '2025-10-10 18:00:00', 50),
+(3, 3, 'Yoga Flow', 15, '2025-10-11 08:00:00', 70),
+(4, 4, 'HIIT Express', 8,  '2025-10-11 19:00:00', 30),
+(5, 5, 'Pilates Core', 10, '2025-10-12 06:30:00', 55);
+
+INSERT INTO Reservas (id_cliente, id_clase, estado) VALUES
+(1, 1, 'RESERVADA'),
+(2, 1, 'ASISTIDA'),
+(3, 2, 'RESERVADA'),
+(4, 3, 'RESERVADA'),
+(5, 4, 'CANCELADA');
+
+DELIMITER $$
+CREATE PROCEDURE sp_reservar_clase(
+    IN p_id_cliente INT,
+    IN p_id_clase INT,
+    OUT p_cupos_restantes INT
+)
+BEGIN
+    DECLARE v_cupo INT;
+    DECLARE v_reservados INT;
+
+    IF EXISTS (SELECT * FROM Reservas WHERE id_cliente = p_id_cliente AND id_clase = p_id_clase) THEN
+        SELECT 'El cliente ya tiene una reserva para esta clase' AS mensaje;
+        SET p_cupos_restantes = 0;
+    ELSE
+        SELECT cupo INTO v_cupo FROM Clases WHERE id_clase = p_id_clase;
+        SELECT COUNT(*) INTO v_reservados FROM Reservas WHERE id_clase = p_id_clase AND estado <> 'CANCELADA';
+        SET p_cupos_restantes = v_cupo - v_reservados;
+
+        IF p_cupos_restantes > 0 THEN
+            INSERT INTO Reservas (id_cliente, id_clase, estado) VALUES (p_id_cliente, p_id_clase, 'RESERVADA');
+            SELECT 'Reserva creada correctamente' AS mensaje;
+        ELSE
+            SELECT 'No hay cupos disponibles para esta clase' AS mensaje;
+        END IF;
+    END IF;
+END $$
+DELIMITER ;
+
+DELIMITER $$
+CREATE PROCEDURE sp_cancelar_reserva(
+    IN p_id_reserva INT
+)
+BEGIN
+    IF EXISTS (SELECT * FROM Reservas WHERE id_reserva = p_id_reserva) THEN
+        UPDATE Reservas SET estado = 'CANCELADA' WHERE id_reserva = p_id_reserva;
+        SELECT 'La reserva fue cancelada correctamente' AS mensaje;
+    ELSE
+        SELECT 'No existe una reserva con ese ID' AS mensaje;
+    END IF;
+END $$
+DELIMITER ;
+
+DELIMITER $$
+CREATE PROCEDURE sp_porcentaje_asistencia_instructor(
+    IN p_id_instructor INT,
+    OUT p_porcentaje DECIMAL(5,2)
+)
+BEGIN
+    DECLARE total_reservas INT;
+    DECLARE total_asistidas INT;
+
+    SELECT COUNT(*) INTO total_reservas
+    FROM Reservas
+    JOIN Clases ON Reservas.id_clase = Clases.id_clase
+    WHERE Clases.id_instructor = p_id_instructor;
+
+    SELECT COUNT(*) INTO total_asistidas
+    FROM Reservas
+    JOIN Clases ON Reservas.id_clase = Clases.id_clase
+    WHERE Clases.id_instructor = p_id_instructor AND Reservas.estado = 'ASISTIDA';
+
+    IF total_reservas = 0 THEN
+        SET p_porcentaje = 0;
+    ELSE
+        SET p_porcentaje = (total_asistidas / total_reservas) * 100;
+    END IF;
+
+    SELECT CONCAT('Porcentaje de asistencia del instructor: ', p_porcentaje, '%') AS resultado;
+END $$
+DELIMITER ;
+
+CREATE OR REPLACE VIEW vw_clases_con_aforo AS
+SELECT 
+    Clases.id_clase,
+    Clases.nombre AS clase,
+    Sedes.nombre AS sede,
+    Instructores.nombre AS instructor,
+    Clases.cupo,
+    Clases.fecha_hora,
+    (Clases.cupo - COUNT(CASE WHEN Reservas.estado <> 'CANCELADA' THEN 1 END)) AS cupos_disponibles
+FROM Clases
+LEFT JOIN Sedes ON Clases.id_sede = Sedes.id_sede
+LEFT JOIN Instructores ON Clases.id_instructor = Instructores.id_instructor
+LEFT JOIN Reservas ON Clases.id_clase = Reservas.id_clase
+GROUP BY Clases.id_clase
+ORDER BY cupos_disponibles ASC;
+
+CREATE OR REPLACE VIEW vw_resumen_reservas_cliente AS
+SELECT 
+    Clientes.id_cliente,
+    Clientes.nombre AS cliente,
+    Clientes.membresia,
+    COUNT(Reservas.id_reserva) AS total_reservas,
+    SUM(Reservas.estado = 'CANCELADA') AS total_canceladas
+FROM Clientes
+LEFT JOIN Reservas ON Clientes.id_cliente = Reservas.id_cliente
+GROUP BY Clientes.id_cliente
+ORDER BY total_canceladas DESC;
